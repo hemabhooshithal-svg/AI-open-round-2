@@ -34,4 +34,9 @@ The id proves a preview happened. It cannot prove a human said yes to an outside
 
 ## One eval failure and what changed
 
-_Fill this in from your own eval run: the intent, what happened, the fix, the new result._
+- **Failure:** in the first full run, the "jain food, gluten free" intents (9, 16, 23) ended without an order preview.
+- **Found:** searching "jain food" or "gluten free" returned 0 dishes although safe ones existed, because every word had to appear in a dish, restaurant or cuisine name. Reproduced locally; the model's actual search arguments in the failed runs were not recorded.
+- **Change:** descriptive words are ignored in name matching, and "jain", "gluten free" and "spicy" are applied as filters. A test covers it.
+- **Result:** the search now returns safe dishes. The eval intents have not been rerun to completion (daily request limit).
+
+Some other failures are requests with no safe option in that city (for example soy-free vegetarian Chinese), where the scorer did not recognise the reply as a refusal or explanation.

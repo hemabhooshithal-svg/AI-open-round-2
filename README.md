@@ -2,6 +2,8 @@
 
 Order food from any MCP client, or from Twiggy's own chat agent.
 
+**Live:** https://twiggy-genie-9rz5.onrender.com (MCP endpoint: `/mcp`). Free hosting: the first request after a quiet spell is slow.
+
 ## Run
 
 Needs Node 22.13 or newer.
@@ -53,13 +55,25 @@ The `Dockerfile` runs anywhere that hosts containers. Set the `LLM_*` variables 
 
 ## Evals
 
-Run `npm run eval` with your model, then paste the summary from `evals/RESULTS.md` here.
+`npm run eval` runs the dataset intents end to end and writes `evals/RESULTS.md`.
 
-_Not yet run._
+Full run on 26 Dec 2026, model `openai/gpt-oss-120b` (Groq free tier), intents 1 to 25:
+
+| Measure | Result |
+|---|---|
+| Task success | 16/25 |
+| Constraint violations | 0 |
+| Average tool calls | 1.76 |
+| Average first-turn latency | 1.80 s |
+| Tokens | 134,368 in, 12,888 out |
+| Cost | No charge (free tier) |
+
+This run was made **before** the search fix described in `ARCHITECTURE.md`. A rerun after the fix passed intents 1 to 7, then hit the provider's limit of 100 requests per day, so the fix has not been measured on the Jain and gluten-free intents.
 
 ## Known limits
 
 - Chat history is held in memory, so a restart clears conversations (carts and orders persist).
-- One server instance only (SQLite).
+- One server instance only (SQLite). On the free host, accounts and orders are lost on every restart or redeploy.
+- The free LLM tier caps tokens per minute and requests per day, so chat can return a 429 error. The MCP server does not use the LLM.
 - No rate limiting. `/api/eval/token` is open because the test contract requires it.
 - Voice and group ordering are not built.
