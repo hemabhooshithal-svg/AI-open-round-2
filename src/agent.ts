@@ -35,7 +35,7 @@ interface LlmMessage { content: string; tool_calls?: any[] }
 async function callLlm(messages: any[], tools: any[], emit: Emit, usage: { in: number; out: number }): Promise<LlmMessage> {
   const { LLM_BASE_URL, LLM_API_KEY, LLM_MODEL } = process.env;
   if (!LLM_BASE_URL || !LLM_MODEL) throw new Error("Set LLM_BASE_URL, LLM_API_KEY and LLM_MODEL (see README)");
-  const res = await fetch(`${LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`, {
+  const send = () => fetch(`${LLM_BASE_URL.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${LLM_API_KEY ?? ""}` },
     body: JSON.stringify({
@@ -43,6 +43,14 @@ async function callLlm(messages: any[], tools: any[], emit: Emit, usage: { in: n
     }),
     signal: AbortSignal.timeout(60_000),
   });
+  // Free tiers limit tokens per minute: wait and retry instead of failing the turn.
+  let res = await send();
+  for (let attempt = 1; res.status === 429 && attempt <= 5; attempt++) {
+    const asked = Number(res.headers.get("retry-after")) || 0;
+    await res.body?.cancel();
+    await new Promise((ok) => setTimeout(ok, Math.min(Math.max(asked, attempt * 4), 30) * 1000));
+    res = await send();
+  }
   if (!res.ok || !res.body) throw new Error(`LLM error ${res.status}: ${(await res.text()).slice(0, 300)}`);
 
   const out: LlmMessage = { content: "" };
@@ -85,7 +93,7 @@ function previewText(p: any) {
     `${warn}${high}\nReply "yes" to place it.`;
 }
 
-export async function chat(opts: { userId: number; token: string; mcpUrl: string; message: string; usuals: string[]; emit: Emit }) {
+export async function chat(opts: { userId: number; token: string; mcpUrl: string; message: string; usuals: string[]; profile: { diet: string; allergens: string[] }; emit: Emit }) {
   const { userId, token, mcpUrl, message, emit } = opts;
   const session = sessions.get(userId) ?? { history: [], constraints: {} };
   sessions.set(userId, session);
@@ -140,6 +148,8 @@ export async function chat(opts: { userId: number; token: string; mcpUrl: string
     const tools = (await client.listTools()).tools.filter((t) => !HIDDEN_TOOLS.has(t.name))
       .map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } }));
     const system = SYSTEM +
+      `\nThe user's profile: diet ${opts.profile.diet}, allergens ${opts.profile.allergens.join(", ") || "none"}. ` +
+      `If a request conflicts with the profile, say that the profile is the reason before offering an alternative.` +
       (opts.usuals.length ? `\nThe user's past favourites: ${opts.usuals.join("; ")}. Mention them only if useful.` : "") +
       `\nLimits stated in this chat (already enforced): ${JSON.stringify(session.constraints)}`;
 

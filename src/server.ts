@@ -89,6 +89,7 @@ export function createApp(db: DB = openDb()) {
         // Never built from the Host header, which the caller controls.
         mcpUrl: `http://127.0.0.1:${req.socket.localPort}/mcp`,
         usuals: shop.usuals(user.id),
+        profile: { diet: user.diet, allergens: user.allergens },
       });
     } catch (e) {
       console.error(e);
