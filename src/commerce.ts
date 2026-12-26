@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { DB } from "./db.ts";
 import {
   Constraints, Diet, HIGH_VALUE_LIMIT, cleanText, mergeConstraints, strictestDiet, violation, normalizeAllergens,
+  statedConstraints,
 } from "./guard.ts";
 
 export class CommerceError extends Error {}
@@ -21,6 +22,11 @@ interface Restaurant {
 }
 
 const SPEED_KMH = 20;
+// Words that describe a request but never appear in a dish name. Limits in them are applied as filters instead.
+const FILLER = new Set(("a an the some any me for with and or of food foods dish dishes meal meals lunch dinner breakfast " +
+  "snack order light something nice good tasty spicy veg vegetarian pure jain free gluten dairy soy nut nuts peanut " +
+  "egg shellfish allergy allergic no without under below").split(" "));
+const singular = (s: string) => s.toLowerCase().replace(/s$/, "");
 const CONFIRM_TTL_MS = Number(process.env.CONFIRM_TTL_MS ?? 5 * 60_000);
 const STEP_MS = Number(process.env.SIM_STEP_MS ?? 30_000);
 export const STATUSES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"] as const;
@@ -79,13 +85,16 @@ export class Commerce {
   }
 
   search(user: User, f: SearchFilters) {
-    const c = mergeConstraints(this.savedConstraints(user.id), f);
+    const { max_total: _ignored, ...fromQuery } = statedConstraints(f.query ?? "");
+    const c = mergeConstraints(mergeConstraints(this.savedConstraints(user.id), f), fromQuery);
     const { diet, avoid } = this.rules(user, c);
     const rows = this.db.prepare(
       `SELECT d.*, r.name rname, r.cuisine, r.lat, r.lng, r.rating rrating, r.open_hours, r.is_open
        FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE lower(r.city) = lower(?)`,
     ).all(user.city) as any[];
-    const words = (f.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const query = (f.query ?? "").toLowerCase();
+    const words = query.split(/[^a-z]+/).filter((w) => w && !FILLER.has(w)).map(singular);
+    const minSpice = f.min_spice ?? (/\bspicy\b/.test(query) ? 3 : undefined);
     const cap = Math.min(f.max_price ?? c.max_total ?? user.budget, c.max_total ?? Infinity);
 
     const hits = rows.flatMap((row) => {
@@ -93,11 +102,11 @@ export class Commerce {
       const eta = etaMinutes(user, row, d.prep_minutes);
       const text = `${d.name} ${row.rname} ${row.cuisine}`.toLowerCase();
       if (!isOpen(row) || violation(d, diet, avoid) || d.price > cap) return [];
-      if (f.cuisine && row.cuisine.toLowerCase() !== f.cuisine.toLowerCase()) return [];
+      if (f.cuisine && singular(row.cuisine) !== singular(f.cuisine)) return [];
       if (f.veg_only && d.veg_type !== "veg") return [];
       if (f.min_rating && row.rrating < f.min_rating) return [];
       if (f.max_eta_minutes && eta > f.max_eta_minutes) return [];
-      if (f.min_spice !== undefined && d.spice_level < f.min_spice) return [];
+      if (minSpice !== undefined && d.spice_level < minSpice) return [];
       if (f.max_spice !== undefined && d.spice_level > f.max_spice) return [];
       if (!words.every((w) => text.includes(w))) return [];
       return [{
